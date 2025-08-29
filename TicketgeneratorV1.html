@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ticket Trainer</title>
+  <style>
+    :root{
+      --paper:#fffdfa;
+      --ink:#222;
+      --mute:#777;
+      --bg:#0f0f10;
+    }
+    html,body{
+      margin:0; padding:0; background:var(--bg); color:var(--ink);
+      font-family: "Courier New", Courier, monospace;
+    }
+    .wrap{
+      min-height:100svh;
+      display:flex; flex-direction:column; gap:16px; align-items:center; justify-content:flex-start;
+      padding:18px 12px 48px;
+    }
+    .controls{
+      width:min(980px, 96vw);
+      display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:center;
+    }
+    .controls > *{ font-family:inherit; }
+    button, select, input{
+      font-size:14px; letter-spacing:.4px; padding:10px 14px; border-radius:8px; border:1px solid #2b2b2d;
+      background:#161617; color:#eee; outline:none;
+    }
+    button:hover{ background:#1c1c1e; cursor:pointer; }
+    .grid{
+      width:min(980px, 96vw);
+      display:grid; gap:20px;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      align-items:start;
+    }
+    /* Thermal paper ticket */
+    .ticket{
+      width:290px;
+      background:var(--paper);
+      color:var(--ink);
+      margin:0 auto;
+      box-shadow: 0 18px 35px rgba(0,0,0,.45), 0 2px 0 rgba(0,0,0,.4) inset, 0 -2px 0 rgba(0,0,0,.08) inset;
+      border-radius:8px 8px 2px 2px;
+      position:relative;
+      padding:18px 18px 26px;
+      line-height:1.35;
+      letter-spacing:.4px;
+    }
+    /* ragged bottom tear */
+    .ticket:after{
+      content:"";
+      position:absolute; left:0; right:0; bottom:-10px; height:12px;
+      background:
+        radial-gradient(circle at 15px -6px, transparent 10px, var(--paper) 10px) left bottom/30px 12px repeat-x;
+      filter:drop-shadow(0 5px 6px rgba(0,0,0,.35));
+    }
+    .row{ display:flex; align-items:flex-start; justify-content:space-between; white-space:pre; }
+    .muted{ color:var(--mute); }
+    .center{ text-align:center; }
+    .big{ font-weight:700; font-size:22px; letter-spacing:1.2px; }
+    .spacer{ height:8px; }
+    .dashed{ border-top:1px dashed #bdbdb6; margin:10px 0; }
+    .right{ text-align:right; }
+    .indent{ padding-left:14px; }
+    .indent-2{ padding-left:28px; }
+    .price{ min-width:60px; text-align:right; display:inline-block; }
+    .qty{ display:inline-block; min-width:2ch; }
+    .pill{
+      display:inline-block; padding:2px 6px; border:1px solid #999; border-radius:4px; font-size:11px; letter-spacing:.6px;
+      background:#f6f4ee; color:#333;
+    }
+    .watermark{
+      position:absolute; inset:auto 0 28%; text-align:center; font-size:11px; color:#b9b7ad; opacity:.75;
+    }
+    /* training overlay hide/show */
+    .hiddenTicket{ filter:blur(8px) brightness(0.95); }
+    .hint{ font-size:12px; color:#aaa; text-align:center; margin-top:-6px;}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="controls">
+      <button id="newBtn" title="N">New Ticket</button>
+      <label>Rapid-Fire
+        <select id="timerSel">
+          <option value="0">Off</option>
+          <option value="2000">2s</option>
+          <option value="3000" selected>3s</option>
+          <option value="5000">5s</option>
+          <option value="8000">8s</option>
+        </select>
+      </label>
+      <label>Tickets at once
+        <select id="countSel">
+          <option>1</option>
+          <option selected>2</option>
+          <option>3</option>
+          <option>4</option>
+          <option>6</option>
+        </select>
+      </label>
+      <button id="hideShowBtn">Hide / Reveal</button>
+      <span class="hint">Tip: press <b>N</b> for a new batch.</span>
+    </div>
+
+    <div id="grid" class="grid"></div>
+  </div>
+
+  <script>
+    /***************
+     * DATA (Only items from your photos)
+     ***************/
+    const DATA = {
+      starters: [
+        {name:"SOUPE DU MOMENT", price:12.00},
+        {name:"CARPACCIO FIN(E)", price:17.00},
+        {name:"SALADE VERTE", price:6.00}
+      ],
+      mains: [
+        {name:"VORONOF", price:51.00, modifiers:["SAIGNANT","SAIGNANT"]}, // photos show repeats with doneness lines
+        {name:"TARTARE SAUMON PLAT", price:30.00},
+        {name:"PERCHE DE L'AUBERGE", price:41.00},
+        {name:"ENT BOEUF ARDOISE 200GR", price:44.00}
+      ],
+      desserts: [
+        {name:"BOULE CARAMELITA", price:3.50},
+        {name:"BOULE PASSION MANGO", price:3.50},
+        {name:"BOULE RASPBERRY STRAWBERRY", price:3.50},
+        {name:"FANCY AFFOGATO", price:7.50},
+        {name:"LA TARTE DU MOMENT", price:10.00},
+        {name:"SUPP: CHANTILLY", price:1.00, isAddon:true}
+      ],
+      // extra labels seen on tickets
+      labels: {
+        aSuivre: "A SUIVRE",
+        saignant: "SAIGNANT"
+      }
+    };
+
+    /***************
+     * UTIL
+     ***************/
+    const rand = (n) => Math.floor(Math.random()*n);
+    const pick = (arr) => arr[rand(arr.length)];
+    const randInt = (min,max) => Math.floor(Math.random()*(max-min+1))+min;
+    const padRight = (s, len) => (s + " ".repeat(len)).slice(0,len);
+
+    function randomOrderId(){ return String(randInt(47000, 48999)); }
+    function randomTable(){ return randInt(10, 38); }
+    function randomCovers(){ return randInt(1, 6); }
+    function nowLikePOS(){
+      const d = new Date();
+      const days = ["DIM","LUN","MAR","MER","JEU","VEN","SAM"];
+      const dd = String(d.getDate()).padStart(2,"0");
+      const mm = String(d.getMonth()+1).padStart(2,"0");
+      const yyyy = d.getFullYear();
+      const hh = String(d.getHours()).padStart(2,"0");
+      const mi = String(d.getMinutes()).padStart(2,"0");
+      const ss = String(d.getSeconds()).padStart(2,"0");
+      return `${days[d.getDay()]} ${dd} ${["JAN","FEV","MAR","AVR","MAI","JUI","JUI","AOU","SEP","OCT","NOV","DEC"][d.getMonth()]} ${yyyy} ${hh}:${mi}:${ss}`;
+    }
+
+    /***************
+     * TICKET GENERATION
+     ***************/
+    function buildTicketData(){
+      const covers = randomCovers();
+      const table = randomTable();
+      const includeStarters = Math.random()<0.7;
+      const includeMains = true;
+      const includeDesserts = Math.random()<0.5;
+
+      // starters
+      const starters = [];
+      if(includeStarters){
+        const count = randInt(0,2); // sometimes none despite flag
+        for(let i=0;i<count;i++){
+          starters.push(pick(DATA.starters));
+        }
+      }
+
+      // mains (1-3 lines, some can repeat)
+      const mains = [];
+      const mainCount = randInt(1,3);
+      for(let i=0;i<mainCount;i++){
+        mains.push(pick(DATA.mains));
+      }
+
+      // desserts (can include scoops + affogato + tart + chantilly addon)
+      const desserts = [];
+      if(includeDesserts){
+        const dCount = randInt(1,3);
+        for(let i=0;i<dCount;i++){
+          desserts.push(pick(DATA.desserts.filter(d=>!d.isAddon)));
+        }
+        // occasionally add chantilly as its own line (as seen)
+        if(Math.random()<0.4){
+          desserts.push(DATA.desserts.find(d=>d.isAddon));
+        }
+      }
+
+      // “A SUIVRE” label sometimes between starters and mains
+      const markASuivre = includeStarters && Math.random()<0.6;
+
+      // quantities
+      const quantify = (arr)=> arr.reduce((map,item)=>{
+        const key = item.name;
+        map[key] = map[key] || {item, qty:0};
+        map[key].qty += 1;
+        return map;
+      },{});
+      const startersQ = quantify(starters);
+      const mainsQ = quantify(mains);
+      const dessertsQ = quantify(desserts);
+
+      return {
+        meta:{
+          covers, table,
+          orderId: randomOrderId(),
+          station:"CAISSE 1 - CUISINE",
+          timestamp: nowLikePOS()
+        },
+        lines:{
+          starters:Object.values(startersQ),
+          mains:Object.values(mainsQ),
+          desserts:Object.values(dessertsQ)
+        },
+        flags:{ markASuivre }
+      };
+    }
+
+    function formatLine(qty, name, price, rightPrice=true){
+      // mimic printer alignment
+      const left = `${String(qty).padStart(1," ")} ${name}`;
+      const priceStr = price!=null ? price.toFixed(2) : "";
+      const padLen = 30; // width for left column before price
+      const leftPadded = left.length>=padLen ? left : left + " ".repeat(padLen-left.length);
+      return rightPrice ? `${leftPadded}${priceStr}` : left;
+    }
+
+    function ticketElement(data){
+      const t = document.createElement('div');
+      t.className = 'ticket';
+
+      const top =
+`TABLE ${data.meta.table}
+${data.meta.covers} COUVERTS                 VENDEUR 1
+`;
+      const topEl = document.createElement('div');
+      topEl.innerHTML = `
+        <div class="row"><div>TABLE ${data.meta.table}</div><div class="muted"> </div></div>
+        <div class="row"><div>${data.meta.covers} COUVERTS</div><div class="muted">VENDEUR 1</div></div>
+        <div class="dashed"></div>
+      `;
+      t.appendChild(topEl);
+
+      // starters
+      if(data.lines.starters.length){
+        data.lines.starters.forEach(({item,qty})=>{
+          const row = document.createElement('div');
+          row.className = "row";
+          row.textContent = formatLine(qty, item.name, item.price);
+          t.appendChild(row);
+        });
+      }
+
+      // A SUIVRE label
+      if(data.flags.markASuivre){
+        const sp = document.createElement('div'); sp.className="spacer"; t.appendChild(sp);
+        const as = document.createElement('div');
+        as.className = "row";
+        as.innerHTML = `<div class="pill">${DATA.labels.aSuivre} 1</div>`;
+        t.appendChild(as);
+      }
+
+      // mains + possible SAIGNANT modifier lines (indented)
+      data.lines.mains.forEach(({item,qty})=>{
+        const row = document.createElement('div'); row.className="row";
+        row.textContent = formatLine(qty, item.name, item.price);
+        t.appendChild(row);
+
+        // if Voronof has listed doneness lines, print each as separate indented rows (no price)
+        if(item.modifiers && item.modifiers.length){
+          for(let i=0;i<Math.min(item.modifiers.length, qty); i++){
+            const mod = document.createElement('div');
+            mod.className = "row indent";
+            mod.textContent = formatLine(1, DATA.labels.saignant, null, false);
+            t.appendChild(mod);
+          }
+        }
+      });
+
+      // desserts
+      if(data.lines.desserts.length){
+        const sp = document.createElement('div'); sp.className="spacer"; t.appendChild(sp);
+        data.lines.desserts.forEach(({item,qty})=>{
+          const row = document.createElement('div'); row.className="row";
+          row.textContent = formatLine(qty, item.name, item.price);
+          t.appendChild(row);
+        });
+      }
+
+      // footer
+      const foot = document.createElement('div');
+      foot.innerHTML = `
+        <div class="dashed"></div>
+        <div class="row"><div class="muted">COMMANDE ${data.meta.orderId}</div><div class="muted"> ${data.meta.timestamp}</div></div>
+        <div class="row"><div class="muted">${data.meta.station}</div><div></div></div>
+        <div class="watermark">—— CUISINE ——</div>
+      `;
+      t.appendChild(foot);
+
+      return t;
+    }
+
+    /***************
+     * RENDER / CONTROLS
+     ***************/
+    const grid = document.getElementById('grid');
+    const countSel = document.getElementById('countSel');
+    const timerSel = document.getElementById('timerSel');
+    const newBtn = document.getElementById('newBtn');
+    const hideShowBtn = document.getElementById('hideShowBtn');
+
+    function renderBatch(){
+      grid.innerHTML = "";
+      const n = parseInt(countSel.value,10);
+      for(let i=0;i<n;i++){
+        const data = buildTicketData();
+        grid.appendChild(ticketElement(data));
+      }
+      // rapid fire hiding
+      const delay = parseInt(timerSel.value,10);
+      const tickets = [...grid.querySelectorAll('.ticket')];
+      if(delay>0){
+        tickets.forEach(el=>el.classList.add('hiddenTicket'));
+        setTimeout(()=>tickets.forEach(el=>el.classList.remove('hiddenTicket')), delay);
+      }
+    }
+
+    newBtn.addEventListener('click', renderBatch);
+    hideShowBtn.addEventListener('click', ()=>{
+      grid.querySelectorAll('.ticket').forEach(el=>el.classList.toggle('hiddenTicket'));
+    });
+    document.addEventListener('keydown',(e)=>{
+      if(e.key.toLowerCase()==='n'){ renderBatch(); }
+    });
+
+    // first draw
+    renderBatch();
+  </script>
+</body>
+</html>
